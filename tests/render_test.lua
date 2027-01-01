@@ -33,6 +33,8 @@ expect("bullets nest", plain(page("- a\n  - b\n- c")), "• a\n  ◦ b\n• c")
 expect("numbers continue", plain(page("3. a\n4. b")), "3. a\n4. b")
 expect("tasks", plain(page("- [x] done\n- [ ] todo")), "✓ done\n☐ todo")
 expect("table", plain(page("| a | bb |\n|---|---:|\n| ccc | d |")), "a   │ bb\n────┼───\nccc │  d")
+expect("wide table stacks", plain(page("| Name | Long description | Owner | State |\n|---|---|---|---|\n| a | some words here | me | ok |\n| b | | you | no |", 24)),
+  "Name      a\nLong      some words\ndescript  here\nion\nOwner     me\nState     ok\n────────────────────────\nName      b\nOwner     you\nState     no")
 expect("bold", style_of(page("x **y** z"), "y"), "+bold")
 expect("italic", style_of(page("x *y* z"), "y"), "+italic")
 expect("underscores inside words stay", plain(page("snake_case_name")), "snake_case_name")
@@ -54,9 +56,9 @@ local anchors = {}
 for _, line in ipairs(page("# One Two!\n\n## Same\n\n## Same")) do anchors[#anchors + 1] = line.anchor end
 expect("section names match GitHub", table.concat(anchors, " "), "one-two same same-1")
 
--- Everything but a very narrow table must fit the pane.
+-- Everything must fit the pane.
 local sample = rex.fs.read(rex.args.sample)
-for _, width in ipairs({ 100, 60, 36 }) do
+for _, width in ipairs({ 100, 60, 36, 20 }) do
   local widest = 0
   for line in (plain(page(sample, width)) .. "\n"):gmatch("(.-)\n") do widest = math.max(widest, rex.text.width(line)) end
   expect("sample fits in " .. width, widest <= width, true)

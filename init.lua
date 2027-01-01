@@ -25,8 +25,9 @@ local DEFAULTS = {
 }
 
 local CHECK_SECONDS = 2 -- how often to look for changes to the file
-local MAX_BYTES = 2 * 1024 * 1024
-local LIST_LIMIT = 300
+local MAX_BYTES = 5 * 1024 * 1024 -- a file this big needs about 800 MB of memory
+local LIST_LIMIT = 20000
+local MATCH_LIMIT = 50000
 
 local settings = {}
 
@@ -137,8 +138,9 @@ local function continue_job(self, seconds)
   deadline = rex.time.now() + seconds
   local ok, err = coroutine.resume(job)
   if not ok then
-    rex.log("could not format " .. tostring(self.state.path) .. ": " .. tostring(err))
-    self.cache.job, self.cache.lines, self.cache.error = nil, nil, "This file could not be formatted."
+    local what = self.state.path and "This file" or "This folder"
+    rex.log("could not show " .. tostring(self.state.path or self.state.folder) .. ": " .. tostring(err))
+    self.cache.job, self.cache.lines, self.cache.error = nil, nil, what .. " could not be shown."
   elseif coroutine.status(job) == "dead" then
     self.cache.job = nil
   else
@@ -202,18 +204,23 @@ local function load_list(self)
   end
   -- find also reports folders it may not read, so use whatever it printed.
   local result, err = rex.exec(argv, { timeout = 15 })
-  local files = {}
-  for path in ((result and result.stdout) or ""):gmatch("[^\n]+") do
-    local info = rex.fs.stat(path)
-    if info then files[#files + 1] = { path = path, name = path:sub(#folder + 2), mtime = info.mtime or 0 } end
-  end
-  table.sort(files, function(a, b)
-    if a.mtime ~= b.mtime then return a.mtime > b.mtime end
-    return a.name < b.name
+  -- A folder can hold thousands of files, so read their dates in turns.
+  self.cache.job = coroutine.create(function()
+    local files = {}
+    for path in ((result and result.stdout) or ""):gmatch("[^\n]+") do
+      pause()
+      local info = rex.fs.stat(path)
+      if info then files[#files + 1] = { path = path, name = path:sub(#folder + 2), mtime = info.mtime or 0 } end
+    end
+    table.sort(files, function(a, b)
+      if a.mtime ~= b.mtime then return a.mtime > b.mtime end
+      return a.name < b.name
+    end)
+    for i = #files, LIST_LIMIT + 1, -1 do files[i] = nil end
+    self.cache.files = files
+    self.cache.error = not result and err or nil
   end)
-  for i = #files, LIST_LIMIT + 1, -1 do files[i] = nil end
-  self.cache.files = files
-  self.cache.error = not result and err or nil
+  continue_job(self, 0.15)
 end
 
 local function show_file(self, path)
@@ -230,6 +237,7 @@ local function show_list(self)
   self.cache.match, self.cache.marked = nil, false
   self:set_title("Markdown")
   self:after(0, function()
+    if self.state.path then return end
     load_list(self)
     self:redraw()
   end)
@@ -322,6 +330,7 @@ end
 local function find_links(lines)
   local links, index = {}, {}
   for i, line in ipairs(lines) do
+    pause()
     for _, piece in ipairs(line) do
       local target = piece.target
       if target and index[target] then
@@ -463,30 +472,48 @@ local function finder(text)
   end
 end
 
--- Joins each paragraph back into one text, so that a match can cross lines.
--- `parts` says which line and piece each stretch of the text is from.
+-- Joins each paragraph and table cell back into one text, so that a match can
+-- cross lines. `parts` says which line and piece each stretch of it is from.
+-- Runs inside a job.
 local function find_texts(lines)
-  local texts, words, parts, size = {}, {}, {}, 0
-  local function finish()
-    if #parts > 0 then texts[#texts + 1] = { text = table.concat(words), parts = parts } end
-    words, parts, size = {}, {}, 0
+  local texts, cells, whole = {}, {}, nil
+  local function start()
+    local text = { words = {}, parts = {}, size = 0 }
+    texts[#texts + 1] = text
+    return text
+  end
+  local function add(text, words)
+    text.words[#text.words + 1] = words
+    text.size = text.size + #words
   end
   for i, line in ipairs(lines) do
+    pause()
     if not line.join then
-      finish()
-    elseif #parts > 0 then
-      words[#words + 1] = line.join
-      size = size + #line.join
+      whole = nil
+    elseif whole then
+      add(whole, line.join)
     end
     for p = line.lead + 1, #line do
-      if not line[p].pad then
-        words[#words + 1] = line[p].text
-        parts[#parts + 1] = { line = i, piece = p, from = size + 1, to = size + #line[p].text }
-        size = size + #line[p].text
+      local piece = line[p]
+      local text
+      if piece.cell then
+        text = cells[piece.cell] or start()
+        cells[piece.cell] = text
+        if piece.join and text.size > 0 then add(text, piece.join) end
+      elseif not piece.pad then
+        whole = whole or start()
+        text = whole
+      end
+      if text then
+        text.parts[#text.parts + 1] = { line = i, piece = p, from = text.size + 1, to = text.size + #piece.text }
+        add(text, piece.text)
       end
     end
   end
-  finish()
+  for _, text in ipairs(texts) do
+    pause()
+    text.text, text.words = table.concat(text.words), nil
+  end
   return texts
 end
 
@@ -499,14 +526,11 @@ local function find_matches(self)
   if found and found.text == text and found.source == source then return found.matches, found.marks end
   local matches, marks = {}, {}
   if text ~= "" and self.state.path then
-    if self.cache.texts_of ~= source then
-      self.cache.texts, self.cache.texts_of = find_texts(source), source
-    end
     local find = finder(text)
-    for _, whole in ipairs(self.cache.texts) do
+    for _, whole in ipairs(self.cache.texts or {}) do
       local from, to = find(whole.text, 1)
       local first = 1
-      while from do
+      while from and #matches < MATCH_LIMIT do
         local match = {}
         while whole.parts[first] and whole.parts[first].to < from do first = first + 1 end
         local p = first
@@ -642,7 +666,8 @@ function layout_page(self)
   until width == self.cache.width
   -- After a resize or an edit, stay near the same place in the file.
   local at = self.cache.lines and self.cache.lines[self.state.top or 1]
-  self.cache.lines, self.cache.links = lines, find_links(lines)
+  local links, texts = find_links(lines), find_texts(lines)
+  self.cache.lines, self.cache.links, self.cache.texts = lines, links, texts
   if self.cache.link and self.cache.link > #self.cache.links then self.cache.link = nil end
   if at and (self.state.top or 1) > 1 then
     for i, line in ipairs(lines) do
@@ -788,7 +813,7 @@ local function draw_footer(self, footer)
     local matches = find_matches(self)
     local match = matches[self.cache.match]
     if self.state.path or not match or match.first == selected_index(self) then
-      right = (self.cache.match or 0) .. "/" .. #matches
+      right = (self.cache.match or 0) .. "/" .. #matches .. (#matches >= MATCH_LIMIT and "+" or "")
     end
   end
   if right ~= "" and footer.width > #right + 2 then

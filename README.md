@@ -95,21 +95,29 @@ repository, so that `git pull` never touches them:
 
 ```lua
 return {
-  folder = "~/notes",                    -- listed when you open it without a path (~/Documents)
-  width = 80,                            -- widest text, in columns (100)
-  depth = 4,                             -- how many folders deep to look for files (6)
-  skip = { "node_modules", "target" },   -- folders to leave out
+  folder = "~/notes",
+  width = 80,
 }
 ```
+
+| Setting | What it does | Default |
+|---|---|---|
+| `folder` | Folder to list when you open the block without a path | `"~/Documents"` |
+| `width` | Widest the text can get, in columns | `100` |
+| `depth` | How many folders deep to look for files | `6` |
+| `skip` | Names of folders to leave out, where `*` matches anything | `{ "node_modules", "target", "vendor", "dist", "build", "site-packages", ".*" }` |
+
+Your `skip` replaces the default list, so repeat the names you still want to
+leave out. `".*"` stands for hidden folders.
 
 Changes apply to the next pane you open. If a setting seems to be ignored, look
 for `markdown_settings.lua` in the Rex server's log.
 
-## Limits
+## Good to know
 
-- Files over 2 MB are not shown, and the file list stops at the 300 newest.
-- Search doesn't find a phrase that wraps inside a table cell.
-- A table with many columns is cut off in a narrow pane.
+- A table too wide for the pane is shown as one `column  value` list per row.
+- Files over 5 MB are not shown, because formatting them takes a lot of memory.
+- The file list shows the 20,000 newest files.
 
 ## Development
 

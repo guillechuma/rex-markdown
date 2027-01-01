@@ -7,7 +7,8 @@
 --
 -- For searching: `lead` is how many pieces at the start are not text (bullets,
 -- a quote's bar), `pad` marks a piece that only fills space, and `join` is set
--- on a line that continues the one above, to what stood between them.
+-- on a line that continues the one above, to what stood between them. Pieces of
+-- the same table cell share one `cell`, and have a `join` of their own.
 
 --
 -- Big files take a while, and Rex stops a block that is busy for too long. So
@@ -566,6 +567,14 @@ local function wrap(nodes, width, base, resolve)
   return lines
 end
 
+-- True when a column has had to become narrower than most words.
+local function squeezed(widths, wanted)
+  for c, width in ipairs(widths) do
+    if width < 8 and width < wanted[c] then return true end
+  end
+  return false
+end
+
 local CALLOUT_STYLE = {
   note = "blue", info = "blue", tip = "green", success = "green", important = "magenta",
   warning = "yellow", caution = "red", danger = "red", bug = "red",
@@ -604,6 +613,46 @@ local function layout(blocks, width, refs, resolve)
 
   local render_blocks
 
+  -- Copies the pieces of one line of a cell, marked as part of that cell.
+  local function cell_pieces(pieces, content, cell)
+    for i, p in ipairs(content) do
+      pieces[#pieces + 1] = {
+        text = p.text, style = p.style, link = p.link, target = p.target,
+        cell = cell, join = i == 1 and content.join or nil,
+      }
+    end
+  end
+
+  -- Shows each row as a list of "column  value" lines, for a table that is too
+  -- wide for the pane.
+  local function render_stacked(t, cells, avail)
+    local label_width = 1
+    for _, nodes in ipairs(cells[1]) do
+      local w = 0
+      for _, n in ipairs(nodes) do w = w + width_of(n.text or " ") end
+      label_width = math.max(label_width, w)
+    end
+    label_width = math.min(label_width, math.max(3, math.floor(avail / 3)))
+    for r = 2, #cells do
+      if r > 2 then emit({ { text = ("─"):rep(avail), style = "faint", pad = true } }, t.rows[r].src) end
+      for c, nodes in ipairs(cells[r]) do
+        if #nodes > 0 then
+          local label = wrap(cells[1][c], label_width, "+bold", resolve)
+          local value = wrap(nodes, math.max(1, avail - label_width - 2), nil, resolve)
+          local label_cell, value_cell = {}, {}
+          for h = 1, math.max(#label, #value) do
+            local pieces, w = {}, 0
+            for _, p in ipairs(label[h] or {}) do w = w + width_of(p.text) end
+            cell_pieces(pieces, label[h] or {}, label_cell)
+            pieces[#pieces + 1] = { text = (" "):rep(label_width - w + 2), style = "", pad = true }
+            cell_pieces(pieces, value[h] or {}, value_cell)
+            emit(pieces, t.rows[r].src)
+          end
+        end
+      end
+    end
+  end
+
   local function render_table(t, avail)
     local columns = #t.align
     local cells, widths = {}, {}
@@ -621,6 +670,7 @@ local function layout(blocks, width, refs, resolve)
         widths[c] = math.max(widths[c], widest)
       end
     end
+    local wanted = { table.unpack(widths) }
     -- Take space from the widest column until the table fits.
     local room = math.max(columns * 3, avail - (columns - 1) * 3)
     local total = 0
@@ -631,6 +681,10 @@ local function layout(blocks, width, refs, resolve)
       if widths[widest] <= 3 then break end
       widths[widest] = widths[widest] - 1
       total = total - 1
+    end
+    -- Columns this narrow would break words into bits.
+    if total > room or squeezed(widths, wanted) then
+      if #t.rows > 1 then return render_stacked(t, cells, avail) end
     end
     for r, row in ipairs(t.rows) do
       local wrapped, height = {}, 1
@@ -645,17 +699,17 @@ local function layout(blocks, width, refs, resolve)
           for _, p in ipairs(content) do w = w + width_of(p.text) end
           local pad = math.max(0, widths[c] - w)
           local before = t.align[c] == "right" and pad or t.align[c] == "center" and math.floor(pad / 2) or 0
-          if c > 1 then pieces[#pieces + 1] = { text = " │ ", style = "faint" } end
-          if before > 0 then pieces[#pieces + 1] = { text = (" "):rep(before), style = "" } end
-          for _, p in ipairs(content) do pieces[#pieces + 1] = p end
-          if pad > before then pieces[#pieces + 1] = { text = (" "):rep(pad - before), style = "" } end
+          if c > 1 then pieces[#pieces + 1] = { text = " │ ", style = "faint", pad = true } end
+          if before > 0 then pieces[#pieces + 1] = { text = (" "):rep(before), style = "", pad = true } end
+          cell_pieces(pieces, content, cells[r][c])
+          if pad > before then pieces[#pieces + 1] = { text = (" "):rep(pad - before), style = "", pad = true } end
         end
         emit(pieces, row.src)
       end
       if r == 1 then
         local bars = {}
         for c = 1, columns do bars[c] = ("─"):rep(widths[c]) end
-        emit({ { text = table.concat(bars, "─┼─"), style = "faint" } }, row.src)
+        emit({ { text = table.concat(bars, "─┼─"), style = "faint", pad = true } }, row.src)
       end
     end
   end

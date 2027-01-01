@@ -91,6 +91,19 @@ rm "$dir/config/markdown_settings.lua"
 open "{\"path\":\"$dir/files/missing.md\"}"
 expect "missing file" "does not exist"
 
+cat > "$dir/files/table.md" <<'MD'
+| Name | Notes |
+|---|---|
+| first | these words wrap inside the cell because there are many of them, and the needle phrase ends it |
+| second | another needle phrase |
+MD
+open "{\"path\":\"$dir/files/table.md\"}"
+text "/because there are many of them, and"; expect "search crosses lines inside a cell" "1/1"
+key ctrl+u; text "needle phrase"; expect "search finds every cell" "1/2"
+mkdir "$dir/files/many"; (cd "$dir/files/many" && for i in $(seq 1500); do echo "$i" > "$i.md"; done)
+open "{\"path\":\"$dir/files/many\"}"
+expect "lists more than 300 files" "1/1500"
+
 log=$(jq -r .log_path "$dir/server.json")
 if grep -q 'no setting called nonsense' "$log"; then passed=$((passed + 1)); else
   failed=$((failed + 1)); echo "FAILED: an unknown setting is reported in the log"
