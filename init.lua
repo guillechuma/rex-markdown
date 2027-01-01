@@ -3,7 +3,7 @@
 --   rex block new com.guillechuma.markdown.viewer '{"path":"~/notes/plan.md"}'
 --
 -- Give it a folder to list the Markdown files inside, newest first. With no
--- path, it lists DEFAULT_FOLDER. The page updates by itself when the file
+-- path, it lists the folder in the settings. The page updates by itself when the file
 -- changes. This block only reads files.
 --
 -- Keys follow Neovim where they can: counts such as 5j, gg and G, ctrl+d and
@@ -15,13 +15,47 @@
 
 local render = require("markdown.render")
 
-local DEFAULT_FOLDER = "~/workspace"
-local MAX_TEXT_WIDTH = 100    -- long lines are hard to read
-local CHECK_SECONDS = 2       -- how often to look for changes to the file
+-- To change these, return the ones you want from a file named
+-- markdown_settings.lua next to your Rex init.lua. See the README.
+local DEFAULTS = {
+  folder = "~/Documents", -- listed when the block is opened without a path
+  width = 100,            -- widest text, since long lines are hard to read
+  depth = 6,              -- how many folders deep to look for files
+  skip = { "node_modules", "target", "vendor", "dist", "build", "site-packages", ".*" },
+}
+
+local CHECK_SECONDS = 2 -- how often to look for changes to the file
 local MAX_BYTES = 2 * 1024 * 1024
-local LIST_DEPTH = 6
 local LIST_LIMIT = 300
-local SKIP_FOLDERS = { "node_modules", "target", "vendor", "dist", "build", "site-packages", ".*" }
+
+local settings = {}
+
+-- Runs each time a pane opens, so a changed file needs no reload.
+local function read_settings()
+  for name, value in pairs(DEFAULTS) do settings[name] = value end
+  package.loaded.markdown_settings = nil
+  local ok, yours = pcall(require, "markdown_settings")
+  if not ok then
+    -- Most people have no such file. Anything else is a mistake inside it.
+    if not tostring(yours):find("module '?markdown_settings'? not found") then
+      rex.log("markdown_settings.lua was ignored: " .. tostring(yours))
+    end
+    return
+  end
+  if type(yours) ~= "table" then
+    rex.log("markdown_settings.lua was ignored: it must return a table")
+    return
+  end
+  for name, value in pairs(yours) do
+    if settings[name] == nil then
+      rex.log("markdown_settings.lua: there is no setting called " .. tostring(name))
+    elseif type(value) ~= type(settings[name]) then
+      rex.log(("markdown_settings.lua: %s must be a %s"):format(name, type(settings[name])))
+    else
+      settings[name] = value
+    end
+  end
+end
 
 local style = rex.tui.style
 local GRAY = { light = "#eeeeee", dark = "#2b2b2b" }
@@ -156,9 +190,10 @@ end
 
 local function load_list(self)
   local folder = self.state.folder
-  local argv = { "/usr/bin/find", "-L", folder, "-maxdepth", tostring(LIST_DEPTH), "-mindepth", "1", "(" }
-  for i, name in ipairs(SKIP_FOLDERS) do
-    if i > 1 then argv[#argv + 1] = "-o" end
+  local argv = { "/usr/bin/find", "-L", folder, "-maxdepth", tostring(math.floor(settings.depth)), "-mindepth", "1", "(" }
+  argv[#argv + 1] = "-false"
+  for _, name in ipairs(settings.skip) do
+    argv[#argv + 1] = "-o"
     argv[#argv + 1] = "-name"
     argv[#argv + 1] = name
   end
@@ -659,7 +694,7 @@ local function header(frame, folder, name, right)
 end
 
 local function draw_document(self, frame)
-  local text_width = math.max(10, math.min(frame.width - 4, MAX_TEXT_WIDTH))
+  local text_width = math.max(10, math.min(frame.width - 4, settings.width))
   self.cache.rows = math.max(1, frame.height - 4)
   if self.cache.width ~= text_width then
     self.cache.width = text_width
@@ -820,9 +855,10 @@ block = {
   },
 
   create = function(self)
+    read_settings()
     self.cache.host = hostname()
     if not self.state.folder then
-      local path = expand(self.options.path or DEFAULT_FOLDER):gsub("(.)/+$", "%1")
+      local path = expand(self.options.path or settings.folder):gsub("(.)/+$", "%1")
       local info = rex.fs.stat(path)
       if info and info.kind == "directory" then
         self.state.folder = path

@@ -4,10 +4,21 @@ A Markdown viewer block for [Rex](https://www.superlogical.com/rex), written in
 Lua. It shows a Markdown file as formatted text in a pane, with Neovim-style
 keys, search and links you can follow from the keyboard. It only reads files.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
+    <img src="docs/light.png" width="420" alt="A Markdown page in a Rex pane, with headings, a callout, a list, a table and a checklist">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
+    <img src="docs/search-light.png" width="420" alt="The same page with a search match highlighted and a match counter at the bottom">
+  </picture>
+</p>
+
 ## Install
 
-Needs Rex 1.1.0-preview.4 or later on the machine that runs the block. Lua
-blocks are experimental, so a Rex update may break it.
+Needs Rex 1.1.0-preview.4 or later on the machine that runs the block. Tested on
+macOS and Linux. Lua blocks are experimental, so a Rex update may break it.
 
 1. Clone this repository into a folder named `markdown`. The name matters,
    because the code loads `markdown.render`.
@@ -38,14 +49,21 @@ rex block new com.guillechuma.markdown.viewer '{"path":"~/notes/plan.md"}'
 ```
 
 Give it a folder to list the Markdown files inside, newest first. With `{}` it
-lists `~/workspace`. The page updates by itself when the file changes.
+lists the folder in your settings. The page updates by itself when the file
+changes.
 
-From a script or a coding agent, this opens a file beside the current pane
-without taking the focus:
+## Use it with a coding agent
+
+[`skills/rex-markdown`](skills/rex-markdown/SKILL.md) teaches an agent to open
+the Markdown files it writes for you in a pane beside it. Link it into your
+agent's skills folder:
 
 ```sh
-rex block new --focus=false -b "$REX_BLOCK" com.guillechuma.markdown.viewer "{\"path\":\"$PWD/report.md\"}"
+mkdir -p ~/.claude/skills
+ln -s ~/.config/rex/markdown/skills/rex-markdown ~/.claude/skills/rex-markdown
 ```
+
+For Codex, use `~/.codex/skills` instead. The skill's command needs `jq`.
 
 ## Keys
 
@@ -69,10 +87,36 @@ rex block new --focus=false -b "$REX_BLOCK" com.guillechuma.markdown.viewer "{\"
 
 Search is plain text. Capitals only matter when you type one.
 
-## Files
+## Settings
 
-- `init.lua`: the block, its keys, search, links and drawing. Settings such as
-  the default folder and text width are at the top.
+All settings are optional. Put the ones you want to change in
+`~/.config/rex/markdown_settings.lua`, next to your `init.lua` and outside this
+repository, so that `git pull` never touches them:
+
+```lua
+return {
+  folder = "~/notes",                    -- listed when you open it without a path (~/Documents)
+  width = 80,                            -- widest text, in columns (100)
+  depth = 4,                             -- how many folders deep to look for files (6)
+  skip = { "node_modules", "target" },   -- folders to leave out
+}
+```
+
+Changes apply to the next pane you open. If a setting seems to be ignored, look
+for `markdown_settings.lua` in the Rex server's log.
+
+## Limits
+
+- Files over 2 MB are not shown, and the file list stops at the 300 newest.
+- Search doesn't find a phrase that wraps inside a table cell.
+- A table with many columns is cut off in a narrow pane.
+
+## Development
+
+- `init.lua`: the block, its keys, search, links and drawing.
 - `render.lua`: the Markdown parser and layout.
+- `tests/run.sh`: runs the tests on a Rex server of its own. Needs `jq`.
 
-Files over 2 MB are not shown.
+## License
+
+[MIT](LICENSE)
